@@ -3,7 +3,7 @@ import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndP
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { doc, getDoc, setDoc, updateDoc, writeBatch, onSnapshot, collection, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { caminoDe, esc, edadEn, mensajeFinal, hito, infoPaso } from "./data.js";
+import { caminoDe, esc, edadEn, mensajeFinal, hito, infoPaso, bautismoValido, hoy, MSG_BAUTISMO_INVALIDO } from "./data.js";
 import { vistaPrevia, descargarPdf, descargarImagen } from "./certificado.js";
 
 const $app = document.getElementById("app");
@@ -91,7 +91,7 @@ function vRegistro() {
   <label>WhatsApp (con código de país, ej. 50212345678)</label><input id="wa" type="tel">
   <label>Sexo</label><select id="sx"><option value="">Elige…</option><option value="hombre">Hombre</option><option value="mujer">Mujer</option></select>
   <label>Fecha de nacimiento</label><input id="nac" type="date">
-  <label>Fecha de bautismo</label><input id="bau" type="date">
+  <label>Fecha de bautismo</label><input id="bau" type="date" max="${hoy()}">
   <label>¿Tienes hijos?</label><select id="hi"><option value="">Elige…</option><option value="si">Sí</option><option value="no">No</option></select>
   <label><input type="checkbox" id="con">Acepto que se guarden mis datos personales y recibir mensajes de WhatsApp.</label>
   <label><input type="checkbox" id="tut">Si soy menor de 18 años, un padre o tutor lo autoriza.</label>
@@ -105,6 +105,7 @@ function vRegistro() {
     if (!$("con").checked) return ($("err").textContent = "Debes aceptar el uso de tus datos.");
     if (edadEn(d.nacimiento, new Date()) < 18 && !$("tut").checked) return ($("err").textContent = "Un menor necesita permiso de un padre o tutor.");
     if (d.bautismo < d.nacimiento) return ($("err").textContent = "La fecha de bautismo no puede ser anterior al nacimiento.");
+    if (!bautismoValido(d.bautismo)) return ($("err").textContent = MSG_BAUTISMO_INVALIDO); // futura o de hace más de 1 año
     try {
       const c = await createUserWithEmailAndPassword(auth, d.email, v("pw"));
       await setDoc(doc(db, "users", c.user.uid), { ...d, consentimiento: true, creado: serverTimestamp() });
@@ -185,6 +186,10 @@ function vPaso(n) {
   $("ok").onclick = async () => {
     const nuevo = {};
     for (const [k] of def[1]) { nuevo[k] = $("f_" + k).value.trim(); if (!nuevo[k]) return ($("err").textContent = "Completa todos los campos."); }
+    if (n === 1) {
+      const reg = S.perfil.creado?.toDate ? S.perfil.creado.toDate() : new Date(); // se valida contra el día en que se registró
+      if (!bautismoValido(nuevo.fecha, reg)) return ($("err").textContent = MSG_BAUTISMO_INVALIDO);
+    }
     if (n === 2 && nuevo.fecha < p.bautismo) return ($("err").textContent = "La confirmación no puede ser anterior al bautismo.");
     if (!confirm("Una vez guardados, estos datos NO se podrán modificar. ¿Quieres guardarlos?")) return;
     $("ok").disabled = true;

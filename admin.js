@@ -2,27 +2,36 @@ import { db, auth } from "./config.js";
 import { signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { collection, collectionGroup, doc, onSnapshot, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, orderBy, limit }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { caminoDe, esc, hito, waLink, msgPaso, msgCorreccion, msgHito, infoPaso, esAntiguo, mesesDesde, textoMeses, diasSinAvanzar, nivelDemora, MESES_ANTIGUO } from "./data.js";
+import { caminoDe, CAMINO_HOMBRE, CAMINO_MUJER, esc, hito, waLink, msgPaso, msgCorreccion, msgHito, infoPaso, esAntiguo, mesesDesde, textoMeses, diasSinAvanzar, nivelDemora, MESES_ANTIGUO, bautismoValido, ritmoDe, etiquetaRitmo, claseRitmo, META_DIAS_POR_PASO } from "./data.js";
 import { descargarPdf as certPdf } from "./certificado.js";
 
-let hU = null, acts = [], busq = "", fil = "todos", abiertos = new Set(), C = null, users = {}, pasos = {}, started = null, pUid = null, uU = null, pU = null;
+let hU = null, acts = [], busq = "", fil = "todos", abiertos = new Set(), C = null, users = {}, pasos = {}, started = null, pUid = null, uU = null, pU = null, gp = {}, gU = null, gpListo = false, gpErr = false, tab = "general", busr = "";
 const fmt = (t) => (t?.toDate ? t.toDate().toLocaleDateString("es") : "");
 const fmtH = (t) => (t?.toDate ? t.toDate().toLocaleString("es") : "");
 const gen = () => C.S.admin === "general";
 const quien = () => C.S.adminNombre || C.S.user.email;
 const head = (t, atras = true) => `<header>${atras ? '<button class="back" onclick="history.back()">← Atrás</button>' : ""}<h1>${esc(t)}</h1></header>`;
 const uid = () => C.r.split("/")[2];
+const MSG_BAU_ADMIN = "Fecha de bautismo no válida: no puede ser futura ni de hace más de 1 año desde el registro de la persona.";
 const cuenta = () => Object.values(pasos).filter((p) => p.verificado).length;
 
 export function renderAdmin(app, S, r, go) {
   C = { app, S, r, go };
   if (started !== S.user.uid) {
     uU && uU(); hU && hU(); hU = null; acts = []; started = S.user.uid; users = {};
+    gU && gU(); gU = null; gp = {}; gpListo = false; gpErr = false;
     if (S.admin === "general") hU = onSnapshot(query(collection(db, "historial"), orderBy("en", "desc"), limit(6)), (qs) => { acts = qs.docs.map((d) => d.data()); draw(); }, () => {});
     uU = onSnapshot(collection(db, "users"), (qs) => { users = {}; qs.forEach((d) => (users[d.id] = d.data())); draw(); }, () => {});
   }
   const parts = r.split("/");
-  const quiere = parts[1] === "u" ? parts[2] : null;
+  const quiere = parts[1] === "u" || parts[1] === "hist" ? parts[2] : null;
+  // Todos los pasos de todos los participantes, en tiempo real, solo mientras se está en Reportes
+  if (parts[1] === "reportes" && S.admin === "general" && !gU) {
+    gU = onSnapshot(collectionGroup(db, "pasos"), (qs) => {
+      gp = {}; qs.forEach((d) => { const id = d.ref.parent.parent.id; (gp[id] ??= {})[d.id] = d.data(); });
+      gpListo = true; gpErr = false; draw();
+    }, () => { gpErr = true; draw(); });
+  } else if (parts[1] !== "reportes" && gU) { gU(); gU = null; gp = {}; gpListo = false; gpErr = false; }
   if (quiere !== pUid) {
     pU && pU(); pU = null; pUid = quiere; pasos = {}; abiertos.clear();
     if (quiere) pU = onSnapshot(collection(db, "users", quiere, "pasos"), (qs) => { pasos = {}; qs.forEach((d) => (pasos[d.id] = d.data())); draw(); }, () => {});
@@ -33,8 +42,13 @@ export function renderAdmin(app, S, r, go) {
 function draw() {
   const p = C.r.split("/")[1];
   C.app.onclick = clic;
-  C.app.oninput = (e) => { if (e.target.id === "bus") { busq = e.target.value; document.getElementById("lst").innerHTML = filas(); } };
+  C.app.oninput = (e) => {
+    if (e.target.id === "bus") { busq = e.target.value; document.getElementById("lst").innerHTML = filas(); }
+    if (e.target.id === "busr") { busr = e.target.value; document.getElementById("lstr").innerHTML = listaHist(); }
+  };
   if (p === "u") return vPersona();
+  if (p === "reportes" && gen()) return vReportes();
+  if (p === "hist" && gen()) return vHistPersona();
   if (p === "historial" && gen()) return vHistorial();
   vLista();
 }
@@ -87,7 +101,7 @@ function vLista() {
   h += `<h3 class="sech">Participantes</h3><div class="fchips">${chip("todos", "Todos")}${chip("atencion", "⏳ Atención")}${chip("progreso", "En camino")}${chip("nuevo", "Sin empezar")}${chip("completo", "Completaron 🏆")}</div>
     <div class="search"><input id="bus" placeholder="Buscar participante" value="${esc(busq)}"></div><div id="lst">${filas()}</div>`;
   if (gen() && acts.length) h += `<h3 class="sech">Actividad reciente</h3><div class="card" style="text-align:left;padding:8px 16px">${lineaTiempo(acts.slice(0, 4))}</div>`;
-  h += `<h3 class="sech">Herramientas</h3><div class="tools">${gen() ? `<button class="btn sec" style="margin:0" onclick="location.hash='#/admin/historial'">📋 Historial</button><button class="btn sec" style="margin:0" data-a="pdf">📄 Reporte PDF</button>` : ""}</div>
+  h += `<h3 class="sech">Herramientas</h3><div class="tools">${gen() ? `<button class="btn sec" style="margin:0" onclick="location.hash='#/admin/reportes'">📊 Reportes</button><button class="btn sec" style="margin:0" onclick="location.hash='#/admin/historial'">📋 Actividad</button>` : ""}</div>
     <button class="btn red" data-a="out">Cerrar sesión</button>`;
   C.app.innerHTML = h;
 }
@@ -161,6 +175,7 @@ const acciones = {
   async editar(n) {
     const u = users[uid()], campos = caminoDe(u.sexo)[n - 1][1], datos = { ...(pasos[n]?.datos || {}) };
     for (const [k, l] of campos) { const v = prompt(l + (k.includes("fecha") ? " (AAAA-MM-DD)" : ""), datos[k] || ""); if (v === null) return; datos[k] = v.trim(); }
+    if (n === 1 && datos.fecha !== pasos[1]?.datos?.fecha && !bautismoValido(datos.fecha, u.creado?.toDate?.() || new Date())) return alert(MSG_BAU_ADMIN);
     if (n === 2 && datos.fecha < u.bautismo) return alert("La confirmación no puede ser anterior al bautismo.");
     const b = writeBatch(db);
     b.set(doc(db, "users", uid(), "pasos", String(n)), { datos, llenado: true }, { merge: true });
@@ -174,6 +189,7 @@ const acciones = {
     if (campos.some(([k]) => !nuevo[k])) return alert("Ningún campo puede quedar vacío.");
     if (!["si", "no"].includes(nuevo.hijos)) return alert('En hijos escribe "si" o "no".');
     if (nuevo.bautismo < nuevo.nacimiento) return alert("El bautismo no puede ser anterior al nacimiento.");
+    if (nuevo.bautismo !== u.bautismo && !bautismoValido(nuevo.bautismo, u.creado?.toDate?.() || new Date())) return alert(MSG_BAU_ADMIN);
     const b = writeBatch(db);
     b.update(doc(db, "users", uid()), nuevo);
     log(b, "editó", 0); await b.commit(); toast("Perfil actualizado");
@@ -193,12 +209,16 @@ const acciones = {
     await certPdf({ nombre: u.nombre.trim(), pasos: def.map((x) => infoPaso(x[0])[0]), fecha: ms.length ? new Date(Math.max(...ms)) : new Date() });
   },
   out: () => signOut(auth),
-  pdf
+  pdfGeneral,
+  pdfHist: () => pdfHistorial([uid()]),
+  pdfTodos: () => pdfHistorial(Object.keys(users).sort((a, b) => (users[a].nombre || "").localeCompare(users[b].nombre || "")))
 };
 
 async function clic(e) {
   const f = e.target.closest("[data-f]");
   if (f) { fil = f.dataset.f; return draw(); }
+  const t = e.target.closest("[data-t]");
+  if (t) { tab = t.dataset.t; return draw(); }
   const b = e.target.closest("[data-a]");
   if (!b) return;
   b.disabled = true;
@@ -206,101 +226,226 @@ async function clic(e) {
   b.disabled = false;
 }
 
-async function pdf() {
-  if (!window.jspdf) await new Promise((ok, ko) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+// =====================================================================
+//  REPORTES (en tiempo real): general/estadístico + historial por participante
+// =====================================================================
+const msDe = (t) => t?.toMillis?.() || 0;
+const fechaTxt = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s || "") ? s.split("-").reverse().join("/") : s || "");
+const slug = (t) => String(t || "participante").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase();
+const hoyTxt = () => new Date().toISOString().slice(0, 10);
+const ritmoTxt = (x) => (x.r.pct == null ? "Sin datos" : x.r.pct + "% · " + etiquetaRitmo(x.r.pct));
+const cadaTxt = (x) => (x.r.diasPorPaso == null ? "Sin pasos verificados" : "1 paso cada " + Math.max(1, Math.round(x.r.diasPorPaso)) + " días");
+
+// Resumen de una persona a partir de sus pasos (ps)
+function filaPersona(id, u, ps) {
+  const def = caminoDe(u.sexo), t = def.length;
+  const vs = Object.values(ps || {}).filter((p) => p.verificado);
+  const ver = Math.min(vs.length, t), ms = vs.map((p) => msDe(p.verificadoEn)).filter(Boolean);
+  const ultimo = ms.length ? Math.max(...ms) : msDe(u.ultimoAvance);
+  return { id, u, t, ver, pct: pctDe(ver, t), ms, completo: ver >= t, r: ritmoDe(ver, t, msDe(u.creado), ultimo) };
+}
+
+// Estadísticas de todo el proceso
+function stats(G) {
+  const R = Object.entries(users).map(([id, u]) => filaPersona(id, u, G[id]));
+  const ahora = Date.now(), tot = R.reduce((s, x) => s + x.t, 0), ver = R.reduce((s, x) => s + x.ver, 0);
+  const con = R.filter((x) => x.r.pct != null), fechas = R.flatMap((x) => x.ms);
+  const porPaso = new Map();
+  [...CAMINO_HOMBRE, ...CAMINO_MUJER].forEach(([nm]) => { const [k, ic] = infoPaso(nm); if (!porPaso.has(k)) porPaso.set(k, { ver: 0, total: 0, ic }); });
+  R.forEach((x) => caminoDe(x.u.sexo).forEach(([nm], i) => { const e = porPaso.get(infoPaso(nm)[0]); e.total++; if (G[x.id]?.[i + 1]?.verificado) e.ver++; }));
+  const cl = (c) => R.filter((x) => claseRitmo(x.r.pct) === c).length;
+  return {
+    R, n: R.length, tot, ver, pct: pctDe(ver, tot),
+    comp: R.filter((x) => x.completo).length, curso: R.filter((x) => !x.completo && x.ver > 0).length, nuevo: R.filter((x) => x.ver === 0).length,
+    s7: fechas.filter((m) => m >= ahora - 7 * 864e5).length, s30: fechas.filter((m) => m >= ahora - 30 * 864e5).length,
+    dpp: con.length ? con.reduce((s, x) => s + x.r.diasPorPaso, 0) / con.length : null,
+    ritmo: con.length ? Math.round(con.reduce((s, x) => s + x.r.pct, 0) / con.length) : null,
+    dist: { ok: cl("ok"), mid: cl("mid"), low: cl("low"), sin: R.filter((x) => x.r.pct == null).length },
+    porPaso: [...porPaso.entries()]
+  };
+}
+
+async function pasosActuales() {
+  if (gpListo) return gp;
   const ps = {};
   (await getDocs(collectionGroup(db, "pasos"))).forEach((d) => { const id = d.ref.parent.parent.id; (ps[id] ??= {})[d.id] = d.data(); });
-  const hs = (await getDocs(collection(db, "historial"))).docs.map((d) => d.data()).sort((a, b) => (b.en?.toMillis?.() || 0) - (a.en?.toMillis?.() || 0));
-  const D = new window.jspdf.jsPDF({ unit: "mm", format: "letter" }), W = 215.9, H = 279.4, M = 14, CW = W - 2 * M;
-  const G = [19, 75, 58], GOLD = [212, 180, 106], TAN = [230, 218, 178], INK = [21, 40, 34], MUT = [106, 122, 116], BG = [238, 241, 244], WH = [255, 255, 255];
-  const fill = (c) => D.setFillColor(...c), ink = (c) => D.setTextColor(...c);
-  const font = (st, sz) => { D.setFont("helvetica", st); D.setFontSize(sz); };
-  const rr = (x, y, w, h, r, c) => { fill(c); D.roundedRect(x, y, w, h, r, r, "F"); };
-  const pagina = () => {
-    fill(BG); D.rect(0, 0, W, H, "F"); fill(G); D.rect(0, 0, W, 16, "F");
-    D.setDrawColor(...GOLD); D.setLineWidth(0.8); D.circle(M + 4, 8, 4, "S");
-    ink(GOLD); font("bold", 9); D.text("C", M + 4, 9.3, { align: "center" });
-    ink(WH); font("bold", 12.5); D.text("Camino de Progreso", M + 12, 9.6);
-  };
-  let y = 30;
-  const nueva = () => { D.addPage(); pagina(); y = 28; };
-  const titulo = (t) => { if (y > H - 40) nueva(); ink(INK); font("normal", 13); D.text(t, M, y); fill(GOLD); D.rect(M, y + 2, 18, 0.9, "F"); y += 10; };
-  const us = Object.entries(users), tot = (u) => caminoDe(u.sexo).length;
-  const ver = (id) => Object.values(ps[id] || {}).filter((p) => p.verificado).length;
-  const comp = us.filter(([id, u]) => ver(id) >= tot(u)).length, suma = us.reduce((s, [id]) => s + ver(id), 0);
-  const total = us.reduce((s, [, u]) => s + tot(u), 0), pct = total ? Math.round((suma / total) * 100) : 0;
+  return ps;
+}
 
-  pagina();
-  ink(INK); font("bold", 18); D.text("Dashboard de Administración", M, y);
-  ink(MUT); font("normal", 9); D.text("Generado el " + new Date().toLocaleDateString("es"), W - M, y, { align: "right" });
-  y += 8;
-  const cw = (CW - 10) / 3, ch = 34;
-  rr(M, y, cw, ch, 3, G); ink(WH); font("normal", 8.5); D.text("Participantes activos", M + 5, y + 8); font("bold", 24); D.text(String(us.length), M + 5, y + 20);
-  rr(M + 5, y + 26, cw - 10, 2.6, 1.3, [70, 115, 98]); if (us.length && comp) rr(M + 5, y + 26, Math.max(2.6, ((cw - 10) * comp) / us.length), 2.6, 1.3, [125, 190, 140]);
-  const x2 = M + cw + 5; rr(x2, y, cw, ch, 3, GOLD); ink(WH); font("normal", 8.5); D.text("Pasos verificados", x2 + 5, y + 8); font("bold", 24); D.text(String(suma), x2 + 5, y + 20); font("normal", 8); D.text("Completaron su camino: " + comp, x2 + 5, y + 29);
-  const x3 = M + 2 * (cw + 5); rr(x3, y, cw, ch, 3, G); ink(WH); font("normal", 8.5); D.text("Productividad general", x3 + 5, y + 8); font("bold", 24); D.text(pct + "%", x3 + 5, y + 22);
-  const cx = x3 + cw - 15, cy = y + 19;
-  D.setLineCap("round"); D.setLineWidth(1.8); D.setDrawColor(70, 115, 98); D.circle(cx, cy, 8, "S"); D.setDrawColor(125, 190, 140);
-  for (let a = 0; a < pct * 3.6; a += 3) { const r1 = ((a - 90) * Math.PI) / 180, r2 = ((Math.min(a + 3.6, pct * 3.6) - 90) * Math.PI) / 180; D.line(cx + 8 * Math.cos(r1), cy + 8 * Math.sin(r1), cx + 8 * Math.cos(r2), cy + 8 * Math.sin(r2)); }
-  y += ch + 14;
+// ---------- Pantalla: Reportes ----------
+const filaRep = (x, extra) => `<button class="pc rk" onclick="location.hash='#/admin/hist/${x.id}'"><span class="pinfo"><span class="pn"><b>${esc(x.u.nombre)}</b><em>${x.ver}/${x.t}</em></span>
+  <span class="bar"><i style="width:${x.pct}%"></i></span>${extra}</span><span class="chev">›</span></button>`;
 
-  titulo("Progreso de participantes");
-  [...us].sort((a, b) => (a[1].nombre || "").localeCompare(b[1].nombre || "")).forEach(([id, u]) => {
-    if (y + 14 > H - 14) nueva();
-    const t = tot(u), a = ver(id), pc = Math.round((a / t) * 100);
-    rr(M, y, CW, 12.5, 2.5, WH);
-    fill(G); D.circle(M + 8, y + 6.25, 4, "F"); ink(WH); font("bold", 9); D.text(String((u.nombre || "?")[0]).toUpperCase(), M + 8, y + 7.6, { align: "center" });
-    ink(INK); font("bold", 9.5); D.text(String(u.nombre || ""), M + 15, y + 5.4);
-    ink(MUT); font("normal", 7.5); D.text(`${u.sexo === "hombre" ? "Hombre" : "Mujer"}  |  ${a} de ${t} pasos`, M + 15, y + 9.6);
-    rr(M + 85, y + 4.4, 70, 3.6, 1.8, TAN); if (a) rr(M + 85, y + 4.4, Math.max(3.6, (70 * a) / t), 3.6, 1.8, G);
-    ink(INK); font("bold", 10); D.text(pc + "%", M + CW - 5, y + 7.8, { align: "right" });
-    y += 14;
-  });
+const listaHist = () => {
+  const q = busr.toLowerCase(), G = gp;
+  const l = Object.entries(users).filter(([, u]) => (u.nombre || "").toLowerCase().includes(q)).sort((a, b) => (a[1].nombre || "").localeCompare(b[1].nombre || ""));
+  return l.map(([id, u]) => { const x = filaPersona(id, u, G[id]); return filaRep(x, `<span class="hint">${x.pct}% completado · Ver historial</span>`); }).join("") || '<div class="card">Sin resultados.</div>';
+};
 
-  y += 4; titulo("Actividad reciente");
-  hs.slice(0, 12).forEach((x, i, arr) => {
-    if (y + 10 > H - 14) nueva();
-    if (i < arr.length - 1) { D.setDrawColor(...TAN); D.setLineWidth(0.5); D.line(M + 2, y + 2, M + 2, y + 11); }
-    fill(G); D.circle(M + 2, y + 1.5, 1.6, "F");
-    ink(INK); font("normal", 8.5); D.text(D.splitTextToSize(txt(x), CW - 12)[0], M + 9, y + 2.4);
-    ink(MUT); font("normal", 7); D.text(fmtH(x.en), M + 9, y + 6.4); y += 10;
-  });
-
-  y += 4; titulo("Por administrador");
-  const ad = {};
-  hs.forEach((x) => { const a = (ad[x.porNombre || "?"] ??= { "marcó": 0, "quitó": 0, "editó": 0, ult: null });
-    if (a[x.accion] !== undefined) a[x.accion]++;
-    if (x.en?.toMillis && (!a.ult || x.en.toMillis() > a.ult.toMillis())) a.ult = x.en; });
-  if (y + 18 > H - 14) nueva();
-  rr(M, y, CW, 8, 2, G); ink(WH); font("bold", 8.5);
-  D.text("Administrador", M + 5, y + 5.5); D.text("Verificó", M + 85, y + 5.5); D.text("Quitó", M + 110, y + 5.5); D.text("Editó", M + 130, y + 5.5); D.text("Última actividad", M + CW - 5, y + 5.5, { align: "right" });
-  y += 9;
-  Object.entries(ad).forEach(([n, a]) => {
-    if (y + 9 > H - 14) nueva();
-    rr(M, y, CW, 8, 2, WH); ink(INK); font("bold", 9); D.text(n, M + 5, y + 5.5); font("normal", 9);
-    D.text(String(a["marcó"]), M + 85, y + 5.5); D.text(String(a["quitó"]), M + 110, y + 5.5); D.text(String(a["editó"]), M + 130, y + 5.5); D.text(fmt(a.ult) || "-", M + CW - 5, y + 5.5, { align: "right" });
-    y += 9.5;
-  });
-
-  nueva(); titulo("Detalle por persona");
-  for (const [id, u] of us) {
-    const lista = caminoDe(u.sexo), h = 17 + lista.length * 5.4, a = ver(id);
-    if (y + h > H - 14) nueva();
-    rr(M, y, CW, h, 3, WH);
-    ink(INK); font("bold", 10.5); D.text(String(u.nombre || ""), M + 5, y + 7);
-    ink(MUT); font("normal", 8); D.text(`${u.sexo}  |  Bautismo: ${u.bautismo}`, M + 5, y + 12);
-    rr(M + CW - 70, y + 4.5, 50, 3, 1.5, TAN); if (a) rr(M + CW - 70, y + 4.5, Math.max(3, (50 * a) / lista.length), 3, 1.5, G);
-    ink(G); font("bold", 8); D.text(`${a}/${lista.length}`, M + CW - 5, y + 7.2, { align: "right" });
-    lista.forEach(([nm], i) => {
-      const p = ps[id]?.[i + 1], yy = y + 19 + i * 5.4;
-      fill(p?.verificado ? G : [190, 200, 196]); D.circle(M + 7, yy - 1, 1.4, "F");
-      ink(p?.verificado ? INK : MUT); font("normal", 8); D.text(`${i + 1}. ${nm}`, M + 11, yy);
-      D.text(p?.verificado ? `${fmt(p.verificadoEn)}  |  ${p.verificadoNombre || ""}` : "Pendiente", M + CW - 5, yy, { align: "right" });
-    });
-    y += h + 4;
+function vReportes() {
+  let h = head("Reportes") + `<div class="tabs"><button data-t="general" class="${tab === "general" ? "on" : ""}">📊 General</button><button data-t="personas" class="${tab === "personas" ? "on" : ""}">👤 Por participante</button></div>`;
+  if (gpErr) return (C.app.innerHTML = h + '<div class="card">No se pudieron leer los pasos. Revisa que las reglas de Firestore permitan a los administradores leer la colección "pasos".</div>');
+  if (!gpListo) return (C.app.innerHTML = h + '<div class="card">Cargando…</div>');
+  if (tab === "personas") {
+    h += `<p class="hint" style="margin:0 2px 6px">Historial de pasos de cada participante: fecha, quién verificó y qué falta.</p>
+    <div class="search"><input id="busr" placeholder="Buscar participante" value="${esc(busr)}"></div><div id="lstr">${listaHist()}</div>
+    <button class="btn gold" data-a="pdfTodos">📄 Descargar historiales de todos (PDF, 1 hoja por persona)</button>`;
+    return (C.app.innerHTML = h);
   }
+  const s = stats(gp), mx = Math.max(1, s.dist.ok, s.dist.mid, s.dist.low, s.dist.sin);
+  h += `<div class="kpis">
+    <div class="kpi dk"><small>Participantes</small><b>${s.n}</b><span>${s.comp} completaron · ${s.curso} en camino · ${s.nuevo} sin empezar</span></div>
+    <div class="kpi dk"><small>Productividad general</small><b>${s.pct}%</b><span>${s.ver} de ${s.tot} pasos posibles</span></div>
+    <div class="kpi"><small>Pasos verificados</small><b>${s.ver}</b><span>${s.s7} esta semana · ${s.s30} en 30 días</span></div>
+    <div class="kpi gold"><small>Ritmo promedio</small><b>${s.ritmo == null ? "—" : s.ritmo + "%"}</b><span>${s.dpp == null ? "Aún sin datos" : "1 paso cada " + Math.max(1, Math.round(s.dpp)) + " días"}</span></div></div>
+    <p class="hint" style="margin:0 2px">Ritmo: 100 % significa 1 paso verificado cada ${META_DIAS_POR_PASO} días o menos, contado desde el registro de cada persona.</p>
+    <h3 class="sech">¿Qué tan rápido va el proceso?</h3><div class="card" style="text-align:left">
+    ${[["ok", "Muy bien (100 %)", s.dist.ok], ["mid", "Buen ritmo (60–99 %)", s.dist.mid], ["low", "Lento (menos de 60 %)", s.dist.low], ["", "Sin pasos aún", s.dist.sin]].map(([c, t, v]) => `<div class="frow"><span>${t}</span><span class="bar"><i class="r-${c || "no"}" style="width:${(v / mx) * 100}%"></i></span><b>${v}</b></div>`).join("")}</div>
+    <h3 class="sech">Avance por paso</h3><div class="card" style="text-align:left">${s.porPaso.map(([nm, e]) => `<div class="frow"><span>${e.ic} ${esc(nm)}</span><span class="bar"><i style="width:${pctDe(e.ver, e.total)}%"></i></span><b>${e.ver}/${e.total}</b></div>`).join("")}</div>
+    <h3 class="sech">Ritmo por participante</h3>${[...s.R].sort((a, b) => (a.r.pct ?? 999) - (b.r.pct ?? 999) || (a.u.nombre || "").localeCompare(b.u.nombre || "")).map((x) => filaRep(x, `<span class="hint">${cadaTxt(x)} <span class="tagr ${claseRitmo(x.r.pct)}">${ritmoTxt(x)}</span></span>`)).join("") || '<div class="card">Aún no hay participantes.</div>'}
+    <button class="btn gold" data-a="pdfGeneral">📄 Descargar reporte general (PDF)</button>`;
+  C.app.innerHTML = h;
+}
 
-  const N = D.getNumberOfPages();
-  for (let i = 1; i <= N; i++) { D.setPage(i); ink(MUT); font("normal", 8); D.text(`Camino de Progreso  |  Página ${i} de ${N}`, W / 2, H - 7, { align: "center" }); }
-  D.save(`reporte-camino-${new Date().toISOString().slice(0, 10)}.pdf`);
+// ---------- Pantalla: historial de un participante ----------
+function vHistPersona() {
+  const u = users[uid()];
+  if (!u) return (C.app.innerHTML = head("Historial") + '<div class="card">Cargando…</div>');
+  const x = filaPersona(uid(), u, pasos), def = caminoDe(u.sexo);
+  let h = head("Historial") + `<div class="pban"><div class="av lg dk" style="--p:${x.pct}"><b>${ini(u.nombre)}</b></div><h2>${esc(u.nombre)}</h2>
+    <div class="chips"><span class="chip">Bautismo ${esc(fechaTxt(u.bautismo))}</span><span class="chip">${esAntiguo(u.bautismo) ? "🕰️ Antiguo" : "🌱 Reciente"} · ${textoMeses(mesesDesde(u.bautismo))}</span><span class="chip">${ritmoTxt(x)}</span></div>
+    <div class="pb-prog"><div class="bar"><i style="width:${x.pct}%"></i></div><span>${x.ver} de ${x.t} pasos verificados · ${x.pct}%</span></div></div>`;
+  def.forEach(([nm, campos], i) => {
+    const n = i + 1, p = pasos[n] || {}, ok = !!p.verificado, q = !ok && !!p.quitadoEn, ic = infoPaso(nm)[1];
+    let d;
+    if (ok) {
+      d = `<div class="hint">📅 Verificado el <b>${fmt(p.verificadoEn)}</b> por <b>${esc(p.verificadoNombre || "—")}</b></div>` +
+        (p.datos ? campos.map(([k, l]) => `<div class="dato"><span>${esc(l)}</span><b>${esc(fechaTxt(p.datos[k] || ""))}</b></div>`).join("") : '<div class="hint">La persona aún no llena los datos.</div>');
+    } else if (q) d = `<div class="hint">↩️ Check quitado por ${esc(p.quitadoNombre || "—")} el ${fmt(p.quitadoEn)}</div>`;
+    else d = '<div class="hint">Sin fecha · sin marcar · sin asignar</div>';
+    h += `<div class="hrow ${ok ? "ok" : q ? "quit" : "pend"}"><span class="hn">${ok ? "✓" : n}</span><div class="hb"><div class="sh"><div><small>Paso ${n}</small><b>${ic} ${esc(nm)}</b></div><span class="pill ${ok ? "" : q ? "cur" : "lock"}">${ok ? "Verificado" : q ? "Quitado" : "Sin marcar"}</span></div>${d}</div></div>`;
+  });
+  C.app.innerHTML = h + '<button class="btn gold" data-a="pdfHist">📄 Descargar historial (PDF)</button>';
+}
+
+// =====================================================================
+//  PDF
+// =====================================================================
+async function prepPdf() {
+  if (!window.jspdf) await new Promise((ok, ko) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+  const D = new window.jspdf.jsPDF({ unit: "mm", format: "letter" }), W = 215.9, H = 279.4, M = 14, CW = W - 2 * M;
+  const P = { D, W, H, M, CW, y: 30, G: [19, 75, 58], GOLD: [212, 180, 106], TAN: [230, 218, 178], INK: [21, 40, 34], MUT: [106, 122, 116], BG: [238, 241, 244], WH: [255, 255, 255], RED: [198, 60, 60], AMB: [200, 150, 30] };
+  P.fill = (c) => D.setFillColor(...c); P.ink = (c) => D.setTextColor(...c);
+  P.font = (st, sz) => { D.setFont("helvetica", st); D.setFontSize(sz); };
+  P.rr = (x, y, w, h, r, c) => { P.fill(c); D.roundedRect(x, y, w, h, r, r, "F"); };
+  P.pagina = () => {
+    P.fill(P.BG); D.rect(0, 0, W, H, "F"); P.fill(P.G); D.rect(0, 0, W, 16, "F");
+    D.setDrawColor(...P.GOLD); D.setLineWidth(0.8); D.circle(M + 4, 8, 4, "S");
+    P.ink(P.GOLD); P.font("bold", 9); D.text("C", M + 4, 9.3, { align: "center" });
+    P.ink(P.WH); P.font("bold", 12.5); D.text("Camino de Progreso", M + 12, 9.6);
+  };
+  P.nueva = () => { D.addPage(); P.pagina(); P.y = 28; };
+  P.titulo = (t) => { if (P.y > H - 40) P.nueva(); P.ink(P.INK); P.font("normal", 13); D.text(t, M, P.y); P.fill(P.GOLD); D.rect(M, P.y + 2, 18, 0.9, "F"); P.y += 10; };
+  P.pie = (txt) => { const N = D.getNumberOfPages(); for (let i = 1; i <= N; i++) { D.setPage(i); P.ink(P.MUT); P.font("normal", 8); D.text(`Camino de Progreso  |  ${txt}  |  Página ${i} de ${N}`, W / 2, H - 7, { align: "center" }); } };
+  P.pagina();
+  return P;
+}
+const colRitmo = (P, pct) => (pct == null ? P.MUT : pct >= 100 ? P.G : pct >= 60 ? P.AMB : P.RED);
+
+// ---- Reporte general (estadístico) ----
+async function pdfGeneral() {
+  const P = await prepPdf(), { D, M, CW, W, H } = P, G = await pasosActuales(), s = stats(G);
+  const hs = (await getDocs(collection(db, "historial"))).docs.map((d) => d.data());
+  P.ink(P.INK); P.font("bold", 18); D.text("Reporte General del Proceso", M, P.y);
+  P.ink(P.MUT); P.font("normal", 9); D.text("Generado el " + new Date().toLocaleDateString("es"), W - M, P.y, { align: "right" });
+  P.y += 8;
+  const cw = (CW - 10) / 3, ch = 34;
+  const card = (col, row, c, t, v, sub) => { const x = M + col * (cw + 5), y = P.y + row * (ch + 5); P.rr(x, y, cw, ch, 3, c); P.ink(P.WH); P.font("normal", 8.5); D.text(t, x + 5, y + 8); P.font("bold", 24); D.text(String(v), x + 5, y + 20); P.font("normal", 7.5); D.text(sub, x + 5, y + 29); };
+  card(0, 0, P.G, "Participantes", s.n, `${s.comp} completaron su camino`);
+  card(1, 0, P.GOLD, "Pasos verificados", s.ver, `${s.s7} esta semana | ${s.s30} en 30 días`);
+  card(2, 0, P.G, "Productividad general", s.pct + "%", `${s.ver} de ${s.tot} pasos posibles`);
+  card(0, 1, P.GOLD, "En camino", s.curso, `${s.nuevo} aún sin empezar`);
+  card(1, 1, P.G, "Días por paso (promedio)", s.dpp == null ? "-" : Math.max(1, Math.round(s.dpp)), `Meta: 1 paso cada ${META_DIAS_POR_PASO} días`);
+  card(2, 1, P.GOLD, "Ritmo promedio", s.ritmo == null ? "-" : s.ritmo + "%", "100% = cumple la meta de ritmo");
+  P.y += 2 * ch + 5 + 10;
+
+  P.titulo("¿Qué tan rápido va el proceso?");
+  P.ink(P.INK); P.font("normal", 9.5);
+  [["Muy bien (100%)", s.dist.ok], ["Buen ritmo (60 a 99%)", s.dist.mid], ["Lento (menos de 60%)", s.dist.low], ["Sin pasos verificados aún", s.dist.sin]].forEach(([t, v]) => {
+    P.ink(P.INK); P.font("normal", 9.5); D.text(t, M + 3, P.y); P.rr(M + 70, P.y - 3.4, 90, 3.6, 1.8, P.TAN);
+    if (v) P.rr(M + 70, P.y - 3.4, Math.max(3.6, (90 * v) / Math.max(1, s.n)), 3.6, 1.8, P.G);
+    P.font("bold", 9.5); D.text(String(v), M + CW - 3, P.y, { align: "right" }); P.y += 7;
+  });
+  P.y += 4; P.titulo("Avance por paso");
+  s.porPaso.forEach(([nm, e]) => {
+    if (P.y + 8 > H - 14) P.nueva();
+    P.ink(P.INK); P.font("normal", 9); D.text(nm, M + 3, P.y); P.rr(M + 70, P.y - 3.4, 90, 3.6, 1.8, P.TAN);
+    if (e.ver) P.rr(M + 70, P.y - 3.4, Math.max(3.6, (90 * e.ver) / Math.max(1, e.total)), 3.6, 1.8, P.G);
+    P.font("bold", 9); D.text(`${e.ver}/${e.total}  (${pctDe(e.ver, e.total)}%)`, M + CW - 3, P.y, { align: "right" }); P.y += 7;
+  });
+
+  P.y += 4; P.titulo("Ritmo por participante");
+  [...s.R].sort((a, b) => (a.r.pct ?? 999) - (b.r.pct ?? 999) || (a.u.nombre || "").localeCompare(b.u.nombre || "")).forEach((x) => {
+    if (P.y + 14 > H - 14) P.nueva();
+    const y = P.y; P.rr(M, y, CW, 12.5, 2.5, P.WH);
+    P.fill(P.G); D.circle(M + 8, y + 6.25, 4, "F"); P.ink(P.WH); P.font("bold", 9); D.text((String(x.u.nombre || "?")[0] || "?").toUpperCase(), M + 8, y + 7.6, { align: "center" });
+    P.ink(P.INK); P.font("bold", 9.5); D.text(D.splitTextToSize(String(x.u.nombre || ""), 62)[0], M + 15, y + 5.4);
+    P.ink(P.MUT); P.font("normal", 7.5); D.text(`${x.ver} de ${x.t} pasos  |  ${cadaTxt(x)}`, M + 15, y + 9.6);
+    P.rr(M + 88, y + 4.4, 45, 3.6, 1.8, P.TAN); if (x.ver) P.rr(M + 88, y + 4.4, Math.max(3.6, (45 * x.ver) / x.t), 3.6, 1.8, P.G);
+    P.ink(colRitmo(P, x.r.pct)); P.font("bold", 8.5); D.text(x.r.pct == null ? "Sin datos" : `${x.r.pct}% ${etiquetaRitmo(x.r.pct)}`, M + CW - 4, y + 7.6, { align: "right" });
+    P.y += 14;
+  });
+
+  P.y += 4; P.titulo("Por administrador");
+  const ad = {};
+  hs.forEach((x) => { const a = (ad[x.porNombre || "?"] ??= { "marcó": 0, "quitó": 0, "editó": 0, ult: null }); if (a[x.accion] !== undefined) a[x.accion]++; if (x.en?.toMillis && (!a.ult || x.en.toMillis() > a.ult.toMillis())) a.ult = x.en; });
+  if (P.y + 18 > H - 14) P.nueva();
+  P.rr(M, P.y, CW, 8, 2, P.G); P.ink(P.WH); P.font("bold", 8.5);
+  D.text("Administrador", M + 5, P.y + 5.5); D.text("Verificó", M + 85, P.y + 5.5); D.text("Quitó", M + 110, P.y + 5.5); D.text("Editó", M + 130, P.y + 5.5); D.text("Última actividad", M + CW - 5, P.y + 5.5, { align: "right" });
+  P.y += 9;
+  Object.entries(ad).forEach(([n, a]) => {
+    if (P.y + 9 > H - 14) P.nueva();
+    P.rr(M, P.y, CW, 8, 2, P.WH); P.ink(P.INK); P.font("bold", 9); D.text(n, M + 5, P.y + 5.5); P.font("normal", 9);
+    D.text(String(a["marcó"]), M + 85, P.y + 5.5); D.text(String(a["quitó"]), M + 110, P.y + 5.5); D.text(String(a["editó"]), M + 130, P.y + 5.5); D.text(fmt(a.ult) || "-", M + CW - 5, P.y + 5.5, { align: "right" });
+    P.y += 9.5;
+  });
+  P.pie("Reporte general");
+  D.save(`reporte-general-camino-${hoyTxt()}.pdf`);
+}
+
+// ---- Historial por participante (una hoja por persona) ----
+async function pdfHistorial(ids) {
+  const P = await prepPdf(), { D, M, CW, W } = P, G = await pasosActuales();
+  let k = 0;
+  for (const id of ids) {
+    const u = users[id]; if (!u) continue;
+    if (k++) { D.addPage(); P.pagina(); }
+    const x = filaPersona(id, u, G[id]), def = caminoDe(u.sexo), ps = G[id] || {};
+    let y = 30;
+    P.ink(P.INK); P.font("bold", 17); D.text(D.splitTextToSize(String(u.nombre || ""), CW - 40)[0], M, y);
+    P.ink(P.MUT); P.font("normal", 9); D.text("Generado el " + new Date().toLocaleDateString("es"), W - M, y, { align: "right" });
+    y += 6.5; P.font("normal", 9);
+    D.text(`${u.sexo === "hombre" ? "Hombre" : "Mujer"}  |  Bautismo: ${fechaTxt(u.bautismo)}  |  ${esAntiguo(u.bautismo) ? "Antiguo" : "Reciente"} (${textoMeses(mesesDesde(u.bautismo))})`, M, y);
+    y += 5.5; D.text(`${x.ver} de ${x.t} pasos verificados (${x.pct}%)  |  Ritmo: ${x.r.pct == null ? "sin datos" : x.r.pct + "% " + etiquetaRitmo(x.r.pct)}  |  ${cadaTxt(x)}`, M, y);
+    y += 4; P.rr(M, y, CW, 3.2, 1.6, P.TAN); if (x.ver) P.rr(M, y, Math.max(3.2, (CW * x.ver) / x.t), 3.2, 1.6, P.G);
+    y += 9;
+    P.rr(M, y, CW, 8, 2, P.G); P.ink(P.WH); P.font("bold", 8.5);
+    D.text("Paso", M + 8, y + 5.4); D.text("Estado", M + 70, y + 5.4); D.text("Fecha", M + 93, y + 5.4); D.text("Verificado por", M + 115, y + 5.4); D.text("Datos del paso", M + 147, y + 5.4);
+    y += 10;
+    def.forEach(([nm, campos], i) => {
+      const p = ps[i + 1] || {}, ok = !!p.verificado, q = !ok && !!p.quitadoEn, rh = 14;
+      P.rr(M, y, CW, rh - 1.5, 2, P.WH);
+      P.fill(ok ? P.G : q ? P.RED : [190, 200, 196]); D.circle(M + 4, y + 5.2, 1.6, "F");
+      P.ink(ok ? P.INK : P.MUT); P.font(ok ? "bold" : "normal", 8); D.text(D.splitTextToSize(`${i + 1}. ${nm}`, 58).slice(0, 2), M + 8, y + 4.6, { lineHeightFactor: 1.25 });
+      P.font("bold", 8); P.ink(ok ? P.G : q ? P.RED : P.MUT); D.text(ok ? "Verificado" : q ? "Quitado" : "Sin marcar", M + 70, y + 4.6);
+      P.font("normal", 8); P.ink(ok ? P.INK : P.MUT);
+      D.text(ok ? fmt(p.verificadoEn) : q ? fmt(p.quitadoEn) : "-", M + 93, y + 4.6);
+      D.text(D.splitTextToSize(ok ? p.verificadoNombre || "-" : q ? "Quitó: " + (p.quitadoNombre || "-") : "Sin asignar", 30)[0], M + 115, y + 4.6);
+      const dt = ok && p.datos ? campos.map(([kk]) => p.datos[kk]).filter(Boolean).map(fechaTxt).join(" | ") : ok ? "Aún sin llenar" : "";
+      if (dt) { P.font("normal", 7.5); D.text(D.splitTextToSize(dt, 38).slice(0, 2), M + 147, y + 4.6, { lineHeightFactor: 1.25 }); }
+      y += rh;
+    });
+  }
+  P.pie("Historial por participante");
+  D.save(ids.length === 1 ? `historial-${slug(users[ids[0]]?.nombre)}-${hoyTxt()}.pdf` : `historiales-camino-${hoyTxt()}.pdf`);
 }

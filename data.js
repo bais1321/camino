@@ -100,6 +100,35 @@ export function diasSinAvanzar(u) {
 }
 export const nivelDemora = (dias) => (dias == null ? "" : dias >= DIAS_CRITICO ? "crit" : dias >= DIAS_ALERTA ? "late" : "");
 
+// ====== VALIDACIÓN DEL BAUTISMO (se cambia solo aquí) ======
+export const MSG_BAUTISMO_INVALIDO = "Su registro no es válido para el registro. Por favor, comuníquese con uno de los administradores.";
+export const MAX_ANIOS_BAUTISMO = 1; // el bautismo puede ser, como máximo, de hace 1 año desde el día del registro
+
+// Fecha local "AAAA-MM-DD" (evita el desfase de zona horaria de toISOString)
+export const hoy = (d = new Date()) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+// true si la fecha de bautismo es válida respecto al día de registro (ref): ni futura, ni de hace más de 1 año
+export function bautismoValido(bautismo, ref = new Date()) {
+  if (!bautismo || !/^\d{4}-\d{2}-\d{2}$/.test(bautismo)) return false;
+  const tope = hoy(ref);
+  const min = new Date(ref); min.setFullYear(min.getFullYear() - MAX_ANIOS_BAUTISMO);
+  return bautismo <= tope && bautismo >= hoy(min);
+}
+
+// ====== RITMO DEL PROCESO (se cambia solo aquí) ======
+export const META_DIAS_POR_PASO = 30; // meta: 1 paso verificado cada 30 días = 100 % de ritmo
+
+// Calcula el ritmo de una persona. ver = nº de pasos verificados; creadoMs / ultimoMs en milisegundos
+export function ritmoDe(ver, total, creadoMs, ultimoMs) {
+  const fin = ver >= total && ultimoMs ? ultimoMs : Date.now();     // si ya terminó, se mide hasta su último paso
+  const dias = creadoMs ? Math.max(1, (fin - creadoMs) / 864e5) : null;
+  if (!ver || !dias) return { dias, diasPorPaso: null, pct: null };
+  const dpp = dias / ver;
+  return { dias, diasPorPaso: dpp, pct: Math.min(100, Math.round((META_DIAS_POR_PASO / dpp) * 100)) };
+}
+export const etiquetaRitmo = (pct) => (pct == null ? "Sin datos" : pct >= 100 ? "Muy bien" : pct >= 60 ? "Buen ritmo" : "Lento");
+export const claseRitmo = (pct) => (pct == null ? "" : pct >= 100 ? "ok" : pct >= 60 ? "mid" : "low");
+
 const trato = (u) => (u.sexo === "hombre" ? "Querido hermano" : "Querida hermana");
 
 export function waLink(num, texto) {
