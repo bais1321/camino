@@ -4,6 +4,7 @@ import { onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndP
 import { doc, getDoc, setDoc, updateDoc, writeBatch, onSnapshot, collection, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { caminoDe, esc, edadEn, mensajeFinal, hito, infoPaso } from "./data.js";
+import { vistaPrevia, descargarPdf, descargarImagen } from "./certificado.js";
 
 const $app = document.getElementById("app");
 const S = { user: null, perfil: null, admin: null, pasos: {}, listo: false };
@@ -58,7 +59,7 @@ async function render() {
 
 // ---------- Login / registro / recuperar ----------
 function vLogin() {
-  $app.innerHTML = `<div class="hero"><div class="logo">✦</div><h1>Camino de progreso</h1><p>Tu camino hacia el templo, paso a paso</p></div>
+  $app.innerHTML = `<div class="hero"><img class="logo" src="icons/icon-192.png" alt=""><h1>Camino de progreso</h1><p>Tu camino hacia el templo, paso a paso</p></div>
   <label>Correo</label><input id="em" type="email" autocomplete="email">
   <label>Contraseña</label><input id="pw" type="password" autocomplete="current-password">
   <div class="err" id="err"></div>
@@ -119,20 +120,55 @@ function vSinPerfil() {
 }
 
 // ---------- Camino ----------
+let confetiHecho = false;
+const prevCache = {};
+function confeti() {
+  const c = document.createElement("div"); c.id = "conf";
+  const col = ["#d4b46a", "#1d6a51", "#e6c97f", "#7fc58f", "#fff"];
+  c.innerHTML = Array.from({ length: 36 }, () => `<i style="left:${Math.random() * 100}%;background:${col[(Math.random() * col.length) | 0]};animation-duration:${2.4 + Math.random() * 2.2}s;animation-delay:${Math.random() * 1.2}s"></i>`).join("");
+  document.body.appendChild(c); setTimeout(() => c.remove(), 6500);
+}
+const fechaFin = (pasos) => {
+  const ms = Object.values(pasos).map((x) => x.verificadoEn?.toMillis?.() || 0).filter(Boolean);
+  return ms.length ? new Date(Math.max(...ms)) : new Date();
+};
+
 function vCamino() {
   const p = S.perfil, pasos = caminoDe(p.sexo), ver = (n) => S.pasos[n]?.verificado;
   const hechos = pasos.filter((_, i) => ver(i + 1)).length, pct = Math.round((hechos / pasos.length) * 100), m = hito(p.bautismo);
+  const completo = hechos === pasos.length;
+  const sig = pasos.findIndex((_, i) => !ver(i + 1)) + 1; // primer paso aún sin verificar
   let h = `<header><h1>Camino de Progreso</h1><button class="avatar" onclick="location.hash='#/perfil'">${esc((p.nombre || "?")[0])}</button></header>
-  <div class="who"><b>${esc(p.nombre.split(" ")[0])}</b><div class="bar"><i style="width:${pct}%"></i></div><span class="cnt">${hechos}/${pasos.length} pasos</span></div>`;
+  <div class="myprog"><div class="ring" style="--p:${pct}"><em>${pct}%</em></div><div><small>Hola,</small><h2>${esc(p.nombre.split(" ")[0])}</h2><span class="t">${hechos} de ${pasos.length} pasos completados</span></div></div>`;
   if (m) h += `<div class="card fiesta"><span class="bounce">🎉</span>¡Hoy cumples ${m} ${m === 1 ? "mes" : "meses"} desde tu bautismo!</div>`;
-  if (hechos === pasos.length) h += `<div class="card fiesta"><span class="bounce">🏆</span>${esc(mensajeFinal(p))}</div>`;
+  if (completo) {
+    h += `<div class="final"><span class="trofeo">🏆</span><h2>¡Camino completado!</h2><p>${esc(mensajeFinal(p))}</p>
+    <img id="cprev" alt="Vista previa de tu certificado"><button class="btn gold" id="cpdf">🎓 Descargar mi certificado</button><button class="btn sec" id="cimg">Guardar como imagen</button></div>`;
+  } else if (sig) {
+    const st = S.pasos[sig], [nm, ic] = infoPaso(pasos[sig - 1][0]);
+    h += st?.verificado ? "" : `<div class="proxy"><i>${ic}</i><div><b>Siguiente: ${esc(nm)}</b><br>Cuando un administrador verifique este paso, se desbloqueará aquí.</div></div>`;
+  }
   const filas = [];
   for (let i = 0; i < pasos.length; i += 3) filas.push(pasos.slice(i, i + 3).map((x, j) => [x[0], i + j + 1]));
-  h += '<div class="snake">' + filas.map((f, r) => `<div class="srow${r % 2 ? " rev" : ""}">` + f.map(([nombre, n]) => {
-    const ok = ver(n), est = ok ? (S.pasos[n]?.llenado ? "done" : "open") : "locked", [c, ic] = infoPaso(nombre);
-    return `<button class="cell ${est}" ${ok ? `onclick="location.hash='#/paso/${n}'"` : "disabled"}><span class="cdot">${est === "done" ? "✓" : est === "open" ? n : "🔒"}</span><span class="ccard"><i>${ic}</i>${esc(c)}${est === "open" ? "<em>Llenar datos</em>" : ""}</span></button>`;
+  h += '<div class="snake">' + filas.map((f, r) => `<div class="srow${r % 2 ? " rev" : ""}${f.length < 2 ? " solo" : ""}">` + f.map(([nombre, n]) => {
+    const ok = ver(n), est = ok ? (S.pasos[n]?.llenado ? "done" : "open") : n === sig ? "wait" : "locked", [c, ic] = infoPaso(nombre);
+    const etiqueta = est === "open" ? "Llenar datos" : est === "done" ? "Completado" : est === "wait" ? "Por verificar" : "";
+    return `<button class="cell ${est}" ${ok ? `onclick="location.hash='#/paso/${n}'"` : "disabled"}><span class="cdot">${est === "done" ? "✓" : est === "open" ? n : est === "wait" ? "⏳" : "🔒"}</span><span class="ccard"><i>${ic}</i>${esc(c)}${etiqueta ? `<em>${etiqueta}</em>` : ""}</span></button>`;
   }).join("") + "</div>").join("") + "</div>";
   $app.innerHTML = h;
+
+  if (completo) {
+    const datos = { nombre: p.nombre.trim(), pasos: pasos.map((x) => infoPaso(x[0])[0]), fecha: fechaFin(S.pasos) };
+    const llave = datos.nombre + datos.fecha.getTime();
+    setTimeout(() => { // se dibuja después para no frenar la pantalla
+      const img = $("cprev"); if (!img) return;
+      img.src = prevCache[llave] ??= vistaPrevia(datos);
+    }, 50);
+    const hazlo = (fn, b, txt) => async () => { b.disabled = true; b.textContent = "Preparando…"; try { await fn(datos); } catch (e) { alert("No se pudo generar el certificado: " + e.message); } b.disabled = false; b.textContent = txt; };
+    $("cpdf").onclick = hazlo(descargarPdf, $("cpdf"), "🎓 Descargar mi certificado");
+    $("cimg").onclick = hazlo(async (d) => descargarImagen(d), $("cimg"), "Guardar como imagen");
+    if (!confetiHecho) { confetiHecho = true; confeti(); }
+  } else confetiHecho = false;
 }
 
 // ---------- Paso ----------

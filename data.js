@@ -43,6 +43,16 @@ export const MENSAJES_FINALES = {
 };
 const LIMITE = { hombre: 25, mujer: 29 }; // se asume incluidos
 
+// ====== TEXTOS DEL CERTIFICADO (se cambian solo aquí) ======
+export const CERTIFICADO = {
+  marca: "CAMINO DE CONVENIOS HACIA EL TEMPLO",
+  titulo: "Certificado de Culminación",
+  otorgadoA: "Se otorga con reconocimiento a",
+  texto: "por haber completado con fe y dedicación el recorrido de preparación espiritual, alcanzando la meta para entrar a la Casa del Señor.",
+  organizacion: "", // opcional, ej. "Barrio Centro · Estaca Guatemala" (si queda vacío no se muestra)
+  firmas: ["Obispo", "Encargados de Historia Familiar y Templo"]
+};
+
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export function edadEn(nac, ref) {
@@ -66,6 +76,29 @@ export function hito(bautismo) {
   const m = (t.getFullYear() - d.getFullYear()) * 12 + t.getMonth() - d.getMonth();
   return m >= 1 && m <= 12 && t.getDate() === d.getDate() ? m : 0;
 }
+
+// ====== SEGUIMIENTO (se cambian solo aquí) ======
+export const MESES_ANTIGUO = 6;   // desde 6 meses de bautizado = "Antiguo"; menos = "Reciente"
+export const DIAS_ALERTA = 30;    // días sin avanzar de paso -> color naranja
+export const DIAS_CRITICO = 60;   // días sin avanzar de paso -> color rojo
+
+// Meses completos transcurridos desde una fecha "AAAA-MM-DD"
+export function mesesDesde(fecha) {
+  if (!fecha) return 0;
+  const d = new Date(fecha + "T00:00"), t = new Date();
+  let m = (t.getFullYear() - d.getFullYear()) * 12 + t.getMonth() - d.getMonth();
+  if (t.getDate() < d.getDate()) m--;
+  return Math.max(0, m);
+}
+export const esAntiguo = (bautismo) => mesesDesde(bautismo) >= MESES_ANTIGUO;
+export const textoMeses = (m) => (m < 1 ? "menos de 1 mes" : m + (m === 1 ? " mes" : " meses"));
+
+// Días desde el último paso verificado (o desde que se registró, si aún no tiene ninguno)
+export function diasSinAvanzar(u) {
+  const ms = (u.ultimoAvance || u.creado)?.toMillis?.();
+  return ms ? Math.floor((Date.now() - ms) / 864e5) : null;
+}
+export const nivelDemora = (dias) => (dias == null ? "" : dias >= DIAS_CRITICO ? "crit" : dias >= DIAS_ALERTA ? "late" : "");
 
 const trato = (u) => (u.sexo === "hombre" ? "Querido hermano" : "Querida hermana");
 
