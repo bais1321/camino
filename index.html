@@ -243,6 +243,19 @@ input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--g)}
 
 /* Aviso */
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));z-index:60;max-width:88%;padding:12px 18px;font-size:.9rem;font-weight:600;color:#fff;background:#15281f;border-radius:99px;box-shadow:0 10px 30px #0005;transform:translate(-50%,20px);opacity:0;transition:.3s;pointer-events:none}
+
+/* ---------- Avisos, celebración y ministrantes ---------- */
+.celebra{position:relative;display:flex;gap:12px;align-items:center;margin:0 0 12px;padding:16px 46px 16px 16px;color:#3b2c06;font-size:.92rem;line-height:1.4;background:linear-gradient(135deg,#f6e7b4,#e6c97f);border-radius:18px;box-shadow:var(--sh);animation:up .4s both}
+.celebra .bounce{flex:none;font-size:2rem}
+.celebra .x{position:absolute;top:8px;right:8px;width:34px;height:34px;border:0;border-radius:50%;font-size:1rem;font-weight:700;color:#3b2c06;background:#ffffff99}
+.acts{margin:0 0 8px}
+.aviso{margin:8px 0;padding:11px 13px;text-align:left;font-size:.88rem;line-height:1.45;background:#fff8e3;border-left:4px solid var(--gold);border-radius:12px}
+.aviso.ok{background:#eaf7f0;border-color:var(--g2)}
+.arow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.arow .btn{width:auto;margin:0;padding:9px 14px;font-size:.85rem}
+.dup{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dup .full{grid-column:1/-1}
+.dup input{padding:13px 10px}
 #toast.on{transform:translate(-50%,0);opacity:1}
 </style>
 </head>

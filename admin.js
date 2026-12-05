@@ -1,8 +1,8 @@
 import { db, auth } from "./config.js";
 import { signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { collection, collectionGroup, doc, onSnapshot, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, deleteField, serverTimestamp, query, orderBy, limit }
+import { collection, collectionGroup, doc, onSnapshot, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, deleteField, arrayUnion, arrayRemove, serverTimestamp, query, orderBy, limit }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-import { caminoDe, CAMINO_HOMBRE, CAMINO_MUJER, esc, hito, waLink, msgPaso, msgCorreccion, msgHito, infoPaso, esAntiguo, mesesDesde, textoMeses, diasSinAvanzar, nivelDemora, MESES_ANTIGUO, bautismoValido, ritmoDe, etiquetaRitmo, claseRitmo, META_DIAS_POR_PASO } from "./data.js";
+import { esMinis, CLAVES_MINIS, msgAyuda, caminoDe, CAMINO_HOMBRE, CAMINO_MUJER, esc, hito, waLink, msgPaso, msgCorreccion, msgHito, infoPaso, esAntiguo, mesesDesde, textoMeses, diasSinAvanzar, nivelDemora, MESES_ANTIGUO, bautismoValido, ritmoDe, etiquetaRitmo, claseRitmo, META_DIAS_POR_PASO } from "./data.js";
 import { descargarPdf as certPdf } from "./certificado.js";
 
 let hU = null, acts = [], busq = "", fil = "todos", abiertos = new Set(), C = null, users = {}, pasos = {}, started = null, pUid = null, uU = null, pU = null, gp = {}, gU = null, gpListo = false, gpErr = false, tab = "general", busr = "";
@@ -78,7 +78,7 @@ const tarjeta = ([id, u]) => {
 
 const filas = () => {
   const q = busq.toLowerCase();
-  const l = Object.entries(users).filter(([, u]) => (u.nombre || "").toLowerCase().includes(q) && (fil === "todos" || (fil === "atencion" ? atencion(u) : estadoDe(u) === fil)));
+  const l = Object.entries(users).filter(([, u]) => (u.nombre || "").toLowerCase().includes(q) && (fil === "todos" || (fil === "atencion" ? atencion(u) : fil === "ayuda" ? !!u.ayuda : fil === "solic" ? !!u.solicitud : fil === "sinmsg" ? (u.msgPend || []).length > 0 : estadoDe(u) === fil)));
   // más antiguos primero; los que ya terminaron al final de cada apartado
   const orden = (x, y) => (estadoDe(x[1]) === "completo") - (estadoDe(y[1]) === "completo") || (x[1].bautismo || "9").localeCompare(y[1].bautismo || "9") || (x[1].nombre || "").localeCompare(y[1].nombre || "");
   const ant = l.filter(([, u]) => esAntiguo(u.bautismo)).sort(orden), rec = l.filter(([, u]) => !esAntiguo(u.bautismo)).sort(orden);
@@ -88,8 +88,8 @@ const filas = () => {
 
 function vLista() {
   const us = Object.values(users), hitos = us.map((u) => [u, hito(u.bautismo)]).filter((x) => x[1]);
-  const n = { todos: us.length, nuevo: 0, progreso: 0, completo: 0, atencion: 0 };
-  us.forEach((u) => { n[estadoDe(u)]++; if (atencion(u)) n.atencion++; });
+  const n = { todos: us.length, nuevo: 0, progreso: 0, completo: 0, atencion: 0, ayuda: 0, solic: 0, sinmsg: 0 };
+  us.forEach((u) => { n[estadoDe(u)]++; if (atencion(u)) n.atencion++; if (u.ayuda) n.ayuda++; if (u.solicitud) n.solic++; if ((u.msgPend || []).length) n.sinmsg++; });
   const tot = us.reduce((s, u) => s + caminoDe(u.sexo).length, 0), suma = us.reduce((s, u) => s + Math.min(u.avance || 0, caminoDe(u.sexo).length), 0), pct = tot ? Math.round((suma / tot) * 100) : 0;
   const nom = (C.S.adminNombre || "").split(" ")[0] || "Administrador";
   let h = `<div class="ahead"><div class="ah-row"><div><small>Panel de administración</small><h1>Hola, ${esc(nom)} 👋</h1></div><span class="badge dk">${gen() ? "General" : "Administrador"}</span></div>
@@ -97,8 +97,9 @@ function vLista() {
     <div class="ah-grid"><div><b>${n.todos}</b><span>Participantes</span></div><div><b>${n.progreso}</b><span>En camino</span></div><div><b>${n.completo}</b><span>Completaron</span></div></div></div></div>`;
   if (hitos.length) h += `<div class="card fiesta" style="text-align:left"><span class="bounce" style="text-align:center">🎉</span><b style="display:block;text-align:center">Hitos de hoy</b>${hitos.map(([u, m]) =>
     `<div class="mhit"><span><b>${esc(u.nombre)}</b><br>${m} ${m === 1 ? "mes" : "meses"} de bautismo</span><a class="btn wa sm" target="_blank" href="${waLink(u.whatsapp, msgHito(u, m))}">Felicitar</a></div>`).join("")}</div>`;
+  h += bandeja();
   const chip = (k, t) => `<button class="fchip${fil === k ? " on" : ""}" data-f="${k}">${t}<b>${n[k]}</b></button>`;
-  h += `<h3 class="sech">Participantes</h3><div class="fchips">${chip("todos", "Todos")}${chip("atencion", "⏳ Atención")}${chip("progreso", "En camino")}${chip("nuevo", "Sin empezar")}${chip("completo", "Completaron 🏆")}</div>
+  h += `<h3 class="sech">Participantes</h3><div class="fchips">${chip("todos", "Todos")}${chip("ayuda", "🙋 Ayuda")}${chip("solic", "✋ Verificación")}${chip("sinmsg", "💬 Sin mensaje")}${chip("atencion", "⏳ Atención")}${chip("progreso", "En camino")}${chip("nuevo", "Sin empezar")}${chip("completo", "Completaron 🏆")}</div>
     <div class="search"><input id="bus" placeholder="Buscar participante" value="${esc(busq)}"></div><div id="lst">${filas()}</div>`;
   if (gen() && acts.length) h += `<h3 class="sech">Actividad reciente</h3><div class="card" style="text-align:left;padding:8px 16px">${lineaTiempo(acts.slice(0, 4))}</div>`;
   h += `<h3 class="sech">Herramientas</h3><div class="tools">${gen() ? `<button class="btn sec" style="margin:0" onclick="location.hash='#/admin/reportes'">📊 Reportes</button><button class="btn sec" style="margin:0" onclick="location.hash='#/admin/historial'">📋 Actividad</button>` : ""}</div>
@@ -114,14 +115,15 @@ function btnWA(m, accion, n, texto) {
 }
 
 // Reserva el envío con una transacción (solo UN admin puede lograrlo) y luego abre WhatsApp
-async function enviarWA(n, tipo) {
-  const u = users[uid()], campo = tipo === "corr" ? "msgCorr" : "msgPaso";
+async function enviarWA(n, tipo, id = uid()) {
+  const u = users[id], campo = tipo === "corr" ? "msgCorr" : "msgPaso";
   const w = window.open("", "_blank"); // se abre ya, dentro del toque del usuario, para que el celular no lo bloquee
-  const ref = doc(db, "users", uid(), "pasos", String(n));
+  const ref = doc(db, "users", id, "pasos", String(n)), uref = doc(db, "users", id);
   let ya = null;
   try {
     await runTransaction(db, async (tx) => {
       const d = (await tx.get(ref)).data() || {};
+      if (campo === "msgPaso") tx.update(uref, { msgPend: arrayRemove(n) });
       if (d[campo]?.en) { ya = d[campo]; return; }
       tx.set(ref, { [campo]: { por: C.S.user.uid, nombre: quien(), en: serverTimestamp() } }, { merge: true });
     });
@@ -130,6 +132,45 @@ async function enviarWA(n, tipo) {
   const url = waLink(u.whatsapp, tipo === "corr" ? msgCorreccion(u, n) : msgPaso(u, n));
   if (w) w.location.href = url; else location.href = url;
 }
+
+// ---- Ayuda y solicitudes de los participantes ----
+function ayudaFila(id, u) {
+  const a = u.ayuda, d = caminoDe(u.sexo)[a.paso - 1], mio = a.atiende?.por === C.S.user.uid;
+  const info = `🙋 <b>${esc(u.nombre)}</b> pide ayuda · Paso ${a.paso}${d ? " (" + esc(d[0]) + ")" : ""}${a.texto ? `<br><i>“${esc(a.texto)}”</i>` : ""}`;
+  let b = "";
+  if (!a.atiende) b = `<button class="btn wa sm" data-a="ayudawa" data-id="${id}">💬 Atender por WhatsApp</button>`;
+  else {
+    b = `<span class="hint">🔒 En atención por ${esc(a.atiende.nombre)}</span>`;
+    if (mio) b += `<button class="btn wa sm" data-a="ayudawa" data-id="${id}">💬 Abrir chat</button>`;
+    if (mio || gen()) b += `<button class="btn sec sm" data-a="ayudaok" data-id="${id}">✔ Resuelta</button>`;
+    if (gen() && !mio) b += `<button class="btn ghost sm" data-a="ayudalib" data-id="${id}">Liberar</button>`;
+  }
+  return `<div>${info}</div><div class="hint">${fmtH(a.en)}</div><div class="arow">${b}</div>`;
+}
+const solicitudTxt = (u) => { const s = u.solicitud, d = caminoDe(u.sexo)[s.paso - 1]; return s.tipo === "ministrantes" ? `👫 <b>${esc(u.nombre)}</b> registró a sus ministrantes (paso ${s.paso})` : `✋ <b>${esc(u.nombre)}</b> solicita verificar el paso ${s.paso}${d ? ": " + esc(d[0]) : ""}`; };
+
+function avisosPersona(id, u) {
+  let h = "";
+  if (u.solicitud) h += `<div class="aviso">${solicitudTxt(u)}<div class="hint">${fmtH(u.solicitud.en)}</div></div>`;
+  if (u.ayuda) h += `<div class="aviso">${ayudaFila(id, u)}</div>`;
+  return h;
+}
+
+function bandeja() {
+  const ent = Object.entries(users).sort((x, y) => (x[1].nombre || "").localeCompare(y[1].nombre || ""));
+  const ay = ent.filter(([, u]) => u.ayuda), so = ent.filter(([, u]) => u.solicitud);
+  const mp = ent.flatMap(([id, u]) => (u.msgPend || []).slice().sort((a, b) => a - b).map((n) => [id, u, n]));
+  if (!ay.length && !so.length && !mp.length) return "";
+  const mas = (t, l) => (t > l ? `<div class="hint">+${t - l} más: usa el filtro de abajo</div>` : "");
+  let h = '<h3 class="sech">Pendientes</h3>';
+  if (ay.length) h += `<div class="card" style="text-align:left"><b>🙋 Piden ayuda · ${ay.length}</b>${ay.slice(0, 5).map(([id, u]) => `<div class="aviso">${ayudaFila(id, u)}</div>`).join("")}${mas(ay.length, 5)}</div>`;
+  if (so.length) h += `<div class="card" style="text-align:left"><b>✋ Esperan verificación · ${so.length}</b>${so.slice(0, 5).map(([id, u]) => `<div class="aviso">${solicitudTxt(u)}<div class="arow"><button class="btn sec sm" onclick="location.hash='#/admin/u/${id}'">Abrir</button></div></div>`).join("")}${mas(so.length, 5)}</div>`;
+  if (mp.length) h += `<div class="card" style="text-align:left"><b>💬 Mensajes por enviar · ${mp.length}</b>${mp.slice(0, 5).map(([id, u, n]) => `<div class="aviso"><b>${esc(u.nombre)}</b> · Paso ${n}${caminoDe(u.sexo)[n - 1] ? " (" + esc(caminoDe(u.sexo)[n - 1][0]) + ")" : ""}<div class="arow"><button class="btn wa sm" data-a="wapasoL" data-id="${id}" data-n="${n}">💬 Enviar mensaje</button></div></div>`).join("")}${mas(mp.length, 5)}</div>`;
+  return h;
+}
+
+const minNombres = (n) => { const d = pasos[n]?.datos || {}; return CLAVES_MINIS.map((k) => d[k]).filter(Boolean); };
+const infoMinis = (n, nombrePaso) => !esMinis(nombrePaso) ? "" : `<div class="hint" style="margin-top:10px">${pasos[n]?.llenado ? "👫 Ministrantes registrados: <b>" + esc(minNombres(n).join(", ")) + "</b>. Al marcar el paso se te pedirá el WhatsApp de cada uno." : "Aún no registra a sus ministrantes."}</div>`;
 
 function vPersona() {
   const u = users[uid()];
@@ -141,9 +182,10 @@ function vPersona() {
   <div class="chips"><span class="chip">${u.sexo === "hombre" ? "Hombre" : "Mujer"}</span><span class="chip">Bautismo ${esc(u.bautismo)}</span><span class="chip">Hijos: ${u.hijos === "si" ? "Sí" : "No"}</span><span class="chip">${esAntiguo(u.bautismo) ? "🕰️ Antiguo" : "🌱 Reciente"} · ${textoMeses(mesesDesde(u.bautismo))}</span></div>
   <div class="pb-prog"><div class="bar"><i style="width:${pc}%"></i></div><span>${a} de ${t} pasos verificados · ${pc}%</span></div>
   <div class="pb-act"><a class="btn wa sm" target="_blank" href="${waLink(u.whatsapp, "")}">💬 WhatsApp</a>${g ? '<button class="btn sec sm" data-a="perfil">✏️ Editar perfil</button>' : ""}</div></div>`;
+  h += avisosPersona(uid(), u);
   if (cur) {
     const [nm, ic] = infoPaso(def[cur - 1][0]);
-    h += `<div class="next"><small>Siguiente paso por verificar</small><div class="nx"><i>${ic}</i><div><b>${esc(def[cur - 1][0])}</b><span>Paso ${cur} de ${t}</span></div></div>${nivelDemora(diasSinAvanzar(u)) ? `<div class="tagd ${nivelDemora(diasSinAvanzar(u))}" style="margin-top:12px">⏳ Lleva ${diasSinAvanzar(u)} días sin avanzar</div>` : ""}<button class="btn" data-a="marcar" data-n="${cur}">✓ Marcar paso cumplido</button></div>`;
+    h += `<div class="next"><small>Siguiente paso por verificar</small><div class="nx"><i>${ic}</i><div><b>${esc(def[cur - 1][0])}</b><span>Paso ${cur} de ${t}</span></div></div>${nivelDemora(diasSinAvanzar(u)) ? `<div class="tagd ${nivelDemora(diasSinAvanzar(u))}" style="margin-top:12px">⏳ Lleva ${diasSinAvanzar(u)} días sin avanzar</div>` : ""}${infoMinis(cur, def[cur - 1][0])}<button class="btn" data-a="marcar" data-n="${cur}">✓ Marcar paso cumplido</button></div>`;
   } else {
     h += `<div class="done-box">🏆 ¡${esc(u.nombre.split(" ")[0])} completó todo su camino!<button class="btn gold" data-a="cert">🎓 Descargar certificado</button></div>`;
   }
@@ -157,6 +199,8 @@ function vPersona() {
       h += `<button class="tg" data-a="toggle" data-n="${n}">${abierto ? "Ocultar detalle ▴" : "Ver detalle ▾"}</button>`;
       if (abierto) {
         h += '<div class="det">' + (p.datos ? campos.map(([k, l]) => `<div class="dato"><span>${esc(l)}</span><b>${esc(p.datos[k] || "")}</b></div>`).join("") : '<span class="hint">La persona aún no llena los datos.</span>');
+        if (esMinis(nm) && p.ministrantesTel) h += CLAVES_MINIS.filter((k) => p.ministrantesTel[k]).map((k) => `<div class="dato"><span>WhatsApp de ${esc(p.datos?.[k] || k)}</span><b>${esc(p.ministrantesTel[k])}</b></div>`).join("");
+        if (esMinis(nm)) h += `<button class="btn sec" data-a="telmin" data-n="${n}">📞 Editar WhatsApp de ministrantes</button>`;
         h += btnWA(p.msgPaso, "wapaso", n, "💬 Enviar mensaje por WhatsApp");
         if (g) h += `<button class="btn sec" data-a="editar" data-n="${n}">✏️ Editar datos</button><button class="btn ghost" data-a="quitar" data-n="${n}">Quitar check</button>`;
         h += "</div>";
@@ -182,19 +226,63 @@ async function vHistorial() {
 
 const log = (b, accion, paso) => b.set(doc(collection(db, "historial")), { uid: uid(), persona: users[uid()].nombre, paso: paso || 0, accion, por: C.S.user.uid, porNombre: quien(), en: serverTimestamp() });
 
+// Pide el WhatsApp de cada ministrante (uno por persona). Devuelve {min1:"502...", ...} o null si se cancela
+async function pedirTelefonos(datos, previos) {
+  const tels = {};
+  for (const k of CLAVES_MINIS) {
+    if (!datos?.[k]) continue;
+    const v = prompt(`WhatsApp de ${datos[k]} (con código de país, ej. 50212345678)`, previos[k] || "");
+    if (v === null) return null;
+    const t = v.replace(/\D/g, "");
+    if (t.length < 8) { alert("Número no válido para " + datos[k] + "."); return null; }
+    tels[k] = t;
+  }
+  return tels;
+}
+
 const acciones = {
   async marcar(n) {
-    if (!confirm(`¿Marcar el paso ${n} (${caminoDe(users[uid()].sexo)[n - 1][0]}) como cumplido para ${users[uid()].nombre}?`)) return;
+    const u = users[uid()], nombrePaso = caminoDe(u.sexo)[n - 1][0];
+    if (esMinis(nombrePaso) && !pasos[n]?.llenado) return alert("Esta persona aún no registra a sus ministrantes. Cuando los guarde, te aparecerá el aviso.");
+    if (!confirm(`¿Marcar el paso ${n} (${nombrePaso}) como cumplido para ${u.nombre}?`)) return;
+    let tels = null;
+    if (esMinis(nombrePaso)) { tels = await pedirTelefonos(pasos[n].datos, {}); if (!tels) return; }
     const b = writeBatch(db);
-    b.set(doc(db, "users", uid(), "pasos", String(n)), { verificado: true, verificadoPor: C.S.user.uid, verificadoNombre: quien(), verificadoEn: serverTimestamp(), quitadoEn: null }, { merge: true });
-    b.update(doc(db, "users", uid()), { avance: cuenta() + 1, ultimoAvance: serverTimestamp() });
+    b.set(doc(db, "users", uid(), "pasos", String(n)), { verificado: true, verificadoPor: C.S.user.uid, verificadoNombre: quien(), verificadoEn: serverTimestamp(), quitadoEn: null, ...(tels ? { ministrantesTel: tels } : {}) }, { merge: true });
+    const up = { avance: cuenta() + 1, ultimoAvance: serverTimestamp(), msgPend: arrayUnion(n) };
+    if (u.solicitud?.paso === n) up.solicitud = deleteField();
+    b.update(doc(db, "users", uid()), up);
     log(b, "marcó", n); await b.commit(); toast("✓ Paso " + n + " marcado");
   },
+  async telmin(n) {
+    const tels = await pedirTelefonos(pasos[n]?.datos || {}, pasos[n]?.ministrantesTel || {});
+    if (!tels) return;
+    await updateDoc(doc(db, "users", uid(), "pasos", String(n)), { ministrantesTel: tels }); toast("WhatsApp guardados");
+  },
+  wapasoL: (n, ds) => enviarWA(n, "paso", ds.id),
+  async ayudawa(n, ds) {
+    const id = ds.id, w = window.open("", "_blank"), ref = doc(db, "users", id);
+    let ya = null, ay = null;
+    try {
+      await runTransaction(db, async (tx) => {
+        const d = (await tx.get(ref)).data() || {};
+        if (!d.ayuda) { ya = { resuelta: true }; return; }
+        ay = d.ayuda;
+        if (d.ayuda.atiende && d.ayuda.atiende.por !== C.S.user.uid) { ya = d.ayuda.atiende; return; }
+        if (!d.ayuda.atiende) tx.update(ref, { "ayuda.atiende": { por: C.S.user.uid, nombre: quien(), en: serverTimestamp() } });
+      });
+    } catch (err) { w && w.close(); throw err; }
+    if (ya) { w && w.close(); return alert(ya.resuelta ? "Esta solicitud ya fue resuelta." : "Esta persona ya está siendo atendida por " + (ya.nombre || "otro administrador") + "."); }
+    const url = waLink(users[id].whatsapp, msgAyuda(users[id], ay.paso, quien()));
+    if (w) w.location.href = url; else location.href = url;
+  },
+  async ayudaok(n, ds) { if (!confirm("¿Marcar esta solicitud de ayuda como resuelta?")) return; await updateDoc(doc(db, "users", ds.id), { ayuda: deleteField() }); toast("Ayuda resuelta"); },
+  async ayudalib(n, ds) { if (!confirm("¿Liberar esta solicitud para que otro administrador la atienda?")) return; await updateDoc(doc(db, "users", ds.id), { "ayuda.atiende": deleteField() }); toast("Solicitud liberada"); },
   async quitar(n) {
     if (!confirm(`¿Quitar el check del paso ${n}? Los demás pasos no cambian.`)) return;
     const b = writeBatch(db);
     b.set(doc(db, "users", uid(), "pasos", String(n)), { verificado: false, quitadoPor: C.S.user.uid, quitadoNombre: quien(), quitadoEn: serverTimestamp() }, { merge: true });
-    b.update(doc(db, "users", uid()), { avance: Math.max(0, cuenta() - 1) });
+    b.update(doc(db, "users", uid()), { avance: Math.max(0, cuenta() - 1), msgPend: arrayRemove(n) });
     log(b, "quitó", n); await b.commit(); toast("Check del paso " + n + " quitado");
   },
   async editar(n) {
@@ -251,7 +339,7 @@ async function clic(e) {
   const b = e.target.closest("[data-a]");
   if (!b) return;
   b.disabled = true;
-  try { await acciones[b.dataset.a](+b.dataset.n); } catch (err) { alert("Error: " + (err.code || err.message)); }
+  try { await acciones[b.dataset.a](+b.dataset.n, b.dataset); } catch (err) { alert("Error: " + (err.code || err.message)); }
   b.disabled = false;
 }
 

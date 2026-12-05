@@ -2,7 +2,10 @@
 const F = { l: ["fecha", "Fecha", "date"] };
 const FECHA = [["fecha", "Fecha", "date"]];
 const ENTREV = [["fecha", "Fecha de la entrevista", "date"], ["entrevistador", "Nombre de quien te entrevistó", "text"]];
-const MINIS = [["ministrantes", "Nombres de las personas asignadas", "text"]];
+// Ministrantes: un campo por persona (pareja o trío). El 4.º valor = campo opcional
+const MINIS = [["min1", "Ministrante 1", "text"], ["min2", "Ministrante 2", "text"], ["min3", "Ministrante 3 (solo si es trío)", "text", true]];
+export const esMinis = (nombrePaso) => /ministrante/i.test(nombrePaso || "");
+export const CLAVES_MINIS = ["min1", "min2", "min3"];
 
 export const CAMINO_MUJER = [
   ["Bautismo", [["fecha", "Fecha de bautismo", "date"]]],
@@ -150,6 +153,13 @@ export function msgPaso(u, n) {
     C: `${trato(u)}${nom} 🎉 ¡Felicidades por el paso ${n}/${total} (${paso})! Sigue adelante hacia el templo 💪 Completa tus datos en la plataforma.`
   };
   return estilos[MSG_ESTILO] || estilos.B;
+}
+
+// Mensaje cuando un administrador atiende una solicitud de ayuda
+export function msgAyuda(u, n, admin) {
+  const nom = u.nombre ? " " + u.nombre.trim().split(" ")[0] : "";
+  const paso = caminoDe(u.sexo)[n - 1]?.[0] || "tu camino";
+  return `${trato(u)}${nom} 👋 Soy ${admin || "un administrador"} del Camino de progreso. Vimos que pediste ayuda con el paso ${n} (${paso}). ¿En qué te podemos apoyar?`;
 }
 
 export function msgCorreccion(u, n) {
