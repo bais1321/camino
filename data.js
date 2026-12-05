@@ -135,9 +135,21 @@ export function waLink(num, texto) {
   return "https://wa.me/" + String(num || "").replace(/\D/g, "") + "?text=" + encodeURIComponent(texto);
 }
 
+// Estilo del mensaje de felicitación por paso: cambia "B" por "A" o "C" para probar otro (se cambia solo aquí)
+export const MSG_ESTILO = "B";
+
 export function msgPaso(u, n) {
-  const nom = u.nombre ? " " + u.nombre : "";
-  return `${trato(u)}${nom}, te felicitamos por haber concluido el paso ${n} de tu camino hacia el templo: ${caminoDe(u.sexo)[n - 1][0]}. Te invitamos a entrar a la plataforma, verificar que tu progreso esté registrado y llenar los campos de este paso para poder continuar. ¡Sigue adelante!`;
+  const nom = u.nombre ? " " + u.nombre.trim().split(" ")[0] : "";
+  const def = caminoDe(u.sexo), paso = def[n - 1][0], total = def.length;
+  const estilos = {
+    // A: cálido y breve
+    A: `${trato(u)}${nom} 🎉 ¡Te felicitamos por cumplir el paso ${n} (${paso}) en tu camino hacia el templo! 🙌 Entra a la plataforma y llena los datos de este paso para continuar.`,
+    // B: más corto, con el dato clave primero (por defecto)
+    B: `🎉 ${trato(u)}${nom}, ¡felicidades! Cumpliste el paso ${n} de ${total}: ${paso}. Sigue adelante en tu camino hacia el templo 🏛️💪 Entra a la plataforma y completa los datos de este paso.`,
+    // C: mínimo
+    C: `${trato(u)}${nom} 🎉 ¡Felicidades por el paso ${n}/${total} (${paso})! Sigue adelante hacia el templo 💪 Completa tus datos en la plataforma.`
+  };
+  return estilos[MSG_ESTILO] || estilos.B;
 }
 
 export function msgCorreccion(u, n) {

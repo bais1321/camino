@@ -1,6 +1,6 @@
 import { db, auth } from "./config.js";
 import { signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { collection, collectionGroup, doc, onSnapshot, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, orderBy, limit }
+import { collection, collectionGroup, doc, onSnapshot, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction, deleteField, serverTimestamp, query, orderBy, limit }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { caminoDe, CAMINO_HOMBRE, CAMINO_MUJER, esc, hito, waLink, msgPaso, msgCorreccion, msgHito, infoPaso, esAntiguo, mesesDesde, textoMeses, diasSinAvanzar, nivelDemora, MESES_ANTIGUO, bautismoValido, ritmoDe, etiquetaRitmo, claseRitmo, META_DIAS_POR_PASO } from "./data.js";
 import { descargarPdf as certPdf } from "./certificado.js";
@@ -106,6 +106,31 @@ function vLista() {
   C.app.innerHTML = h;
 }
 
+// Botón de WhatsApp: si el mensaje ya se envió, queda bloqueado y muestra quién lo envió
+function btnWA(m, accion, n, texto) {
+  if (!m?.en) return `<button class="btn wa" data-a="${accion}" data-n="${n}">${texto}</button>`;
+  const des = gen() ? `<button class="btn ghost sm" data-a="${accion === "wapaso" ? "desbloqpaso" : "desbloqcorr"}" data-n="${n}">Desbloquear</button>` : "";
+  return `<div class="hint" style="margin:10px 0">✅ Mensaje ya enviado por ${esc(m.nombre || "un administrador")} el ${fmtH(m.en)}</div>${des}`;
+}
+
+// Reserva el envío con una transacción (solo UN admin puede lograrlo) y luego abre WhatsApp
+async function enviarWA(n, tipo) {
+  const u = users[uid()], campo = tipo === "corr" ? "msgCorr" : "msgPaso";
+  const w = window.open("", "_blank"); // se abre ya, dentro del toque del usuario, para que el celular no lo bloquee
+  const ref = doc(db, "users", uid(), "pasos", String(n));
+  let ya = null;
+  try {
+    await runTransaction(db, async (tx) => {
+      const d = (await tx.get(ref)).data() || {};
+      if (d[campo]?.en) { ya = d[campo]; return; }
+      tx.set(ref, { [campo]: { por: C.S.user.uid, nombre: quien(), en: serverTimestamp() } }, { merge: true });
+    });
+  } catch (err) { w && w.close(); throw err; }
+  if (ya) { w && w.close(); return alert("Este mensaje ya fue enviado por " + (ya.nombre || "otro administrador") + "."); }
+  const url = waLink(u.whatsapp, tipo === "corr" ? msgCorreccion(u, n) : msgPaso(u, n));
+  if (w) w.location.href = url; else location.href = url;
+}
+
 function vPersona() {
   const u = users[uid()];
   if (!u) return (C.app.innerHTML = head("Participante") + '<div class="card">Cargando…</div>');
@@ -132,12 +157,12 @@ function vPersona() {
       h += `<button class="tg" data-a="toggle" data-n="${n}">${abierto ? "Ocultar detalle ▴" : "Ver detalle ▾"}</button>`;
       if (abierto) {
         h += '<div class="det">' + (p.datos ? campos.map(([k, l]) => `<div class="dato"><span>${esc(l)}</span><b>${esc(p.datos[k] || "")}</b></div>`).join("") : '<span class="hint">La persona aún no llena los datos.</span>');
-        h += `<a class="btn wa" target="_blank" href="${waLink(u.whatsapp, msgPaso(u, n))}">💬 Enviar mensaje por WhatsApp</a>`;
+        h += btnWA(p.msgPaso, "wapaso", n, "💬 Enviar mensaje por WhatsApp");
         if (g) h += `<button class="btn sec" data-a="editar" data-n="${n}">✏️ Editar datos</button><button class="btn ghost" data-a="quitar" data-n="${n}">Quitar check</button>`;
         h += "</div>";
       }
     } else {
-      if (p.quitadoEn) h += `<div class="hint">Check quitado por ${esc(p.quitadoNombre)} el ${fmt(p.quitadoEn)}</div><a class="btn wa" target="_blank" href="${waLink(u.whatsapp, msgCorreccion(u, n))}">💬 Avisar por WhatsApp</a>`;
+      if (p.quitadoEn) h += `<div class="hint">Check quitado por ${esc(p.quitadoNombre)} el ${fmt(p.quitadoEn)}</div>${btnWA(p.msgCorr, "wacorr", n, "💬 Avisar por WhatsApp")}`;
       if (es) h += `<div class="hint">Es el siguiente: márcalo arriba cuando se cumpla.</div>`;
       else if (!es && !p.quitadoEn) h += '<div class="hint">Se desbloquea al verificar el paso anterior.</div>';
     }
@@ -202,6 +227,10 @@ const acciones = {
     await setDoc(doc(collection(db, "historial")), { uid: id, persona: nombre, paso: 0, accion: "eliminó a", por: C.S.user.uid, porNombre: quien(), en: serverTimestamp() });
     C.go("#/admin");
   },
+  wapaso: (n) => enviarWA(n, "paso"),
+  wacorr: (n) => enviarWA(n, "corr"),
+  async desbloqpaso(n) { if (!confirm("¿Desbloquear el mensaje del paso " + n + "? Podrá enviarse una vez más.")) return; await updateDoc(doc(db, "users", uid(), "pasos", String(n)), { msgPaso: deleteField() }); toast("Mensaje desbloqueado"); },
+  async desbloqcorr(n) { if (!confirm("¿Desbloquear el aviso del paso " + n + "?")) return; await updateDoc(doc(db, "users", uid(), "pasos", String(n)), { msgCorr: deleteField() }); toast("Aviso desbloqueado"); },
   toggle(n) { abiertos.has(n) ? abiertos.delete(n) : abiertos.add(n); draw(); },
   async cert() {
     const u = users[uid()], def = caminoDe(u.sexo);
